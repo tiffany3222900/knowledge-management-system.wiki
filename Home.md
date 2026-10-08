@@ -32,7 +32,7 @@
 ┌──────────────────────────▼──────────────────────────────────┐
 │                     发布层 (GitHub Pages)                     │
 │  静态站点: https://tiffany3222900.github.io/knowledge...    │
-│  PDF 下载: 仓库根目录 Printer_Maintenance_Manual.pdf         │
+│  PDF 下载: 仓库根目录 Printer_Maintenance_Manual_EN.pdf / _ZH.pdf  │
 │  中英文一键切换 / 暗色模式 / 站内搜索 / 代码复制              │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -46,29 +46,33 @@
 | 文档格式 | Markdown | 轻量标记，开发者友好 |
 | 站点生成 | MkDocs + Material 主题 | 静态站点，支持 i18n、搜索、暗色模式 |
 | 多语言 | mkdocs-static-i18n | suffix 模式（`index.zh.md`） |
-| CI/CD | GitHub Actions | 4 个工作流并行协作 |
+| CI/CD | GitHub Actions | 5 个工作流并行协作 |
 | AI 模型 | 智谱 GLM-4-Flash | 免费额度，用于风格检查和翻译 |
 | PDF 生成 | Playwright + mkdocs-print-site | 无头浏览器渲染打印页 |
+| PDF 归一化 | pikepdf | 固定时间戳 + 确定性文件 ID，实现可复现构建 |
 | 托管 | GitHub Pages | 静态站点托管 |
 
 ---
 
 ## 四、CI/CD 工作流详解
 
-系统共有 **4 个工作流**，各司其职：
+系统共有 **5 个工作流**，各司其职：
 
 ### 4.1 部署工作流 (`deploy.yml`)
 
 **触发条件**：push 到 main，且变更了 `docs/**`、`mkdocs.yml`、`export_pdf.py` 或 workflow 文件
 
-**两个并行 Job**：
+**三个 Job（并行 + 复用构建产物）**：
 
 | Job | 职责 | 输出 |
 |-----|------|------|
-| Deploy Site to GitHub Pages | `mkdocs build` → 上传 artifact → 部署到 Pages | 在线网站更新 |
-| Build PDF Manual | `mkdocs build` → Playwright 导出 PDF → 开 PR | PDF 更新 PR |
+| build-site | `mkdocs build` → 上传 `site` artifact | 站点构建产物（供部署复用） |
+| deploy-site | 下载 `site` artifact → 部署到 GitHub Pages | 在线网站更新 |
+| build-pdf | `export_pdf.py en` + `export_pdf.py zh` → 上传 PDF artifact | 双语 PDF 更新 PR |
 
-**PDF 更新方式**：生成新 PDF 后，创建 `auto/pdf-update-时间戳` 分支，通过 `gh pr create` 开 PR，人工审核后合并。不直接 push 到 main。
+**PDF 更新方式**：build-pdf 生成两个 PDF 后，与仓库中现有 PDF 对比；若无变化（可复现构建保证字节一致）则跳过，有变化则创建 `auto/pdf-update-时间戳` 分支，通过 `gh pr create` 开 PR，人工审核后合并。不直接 push 到 main。
+
+**可复现构建**：Chromium 原生会在 PDF 中写入随机时间戳与文件 ID，导致内容未变也产生不同二进制。`export_pdf.py` 导出后用 `pikepdf` 归一化（固定 CreationDate/ModDate + 确定性文件 ID），内容不变时构建结果字节级一致，CI 不再开冗余的"等价 PDF 更新 PR"。
 
 ### 4.2 自动翻译工作流 (`auto-translate.yml`)
 
@@ -123,6 +127,18 @@
 5. PR body 包含变更文件列表和审核清单
 
 **人工审核要点**：技术内容是否保留、句意是否改变、有无意外删除。
+
+### 4.5 发行工作流 (`release.yml`)
+
+**触发条件**：手动触发（workflow_dispatch）或打 tag（`v*`）
+
+**核心逻辑**：
+
+1. 构建站点并导出双语 PDF（`export_pdf.py en` + `zh`，同样经过 pikepdf 归一化）
+2. 通过 `softprops/action-gh-release` 上传 `Printer_Maintenance_Manual_EN.pdf` + `Printer_Maintenance_Manual_ZH.pdf`
+3. 生成 GitHub Release，附带双语 PDF 下载
+
+用于正式版本发布，与日常文档站点更新分离。
 
 ---
 
@@ -222,21 +238,41 @@ docs/
 
 ### 8.1 生成流程
 
+站点按语言隔离构建打印页，避免中英文混入同一 PDF：
+
 ```
-mkdocs build (含 print-site 插件)
+python export_pdf.py en
     ↓
-生成 /print_page/ 可打印页面
+注入 build_only_locale=en（+ 排除 *.zh.md）
     ↓
-Playwright 无头浏览器打开页面，调用 page.pdf()
+mkdocs build → 生成 site_pdf_en/print_page/ 纯英文打印页
     ↓
-输出 Printer_Maintenance_Manual.pdf
+Playwright 无头浏览器打开打印页，调用 page.pdf()
+    ↓
+pikepdf 归一化（固定时间戳 + 确定性文件 ID）
+    ↓
+输出 Printer_Maintenance_Manual_EN.pdf
+```
+```
+python export_pdf.py zh
+    ↓
+注入 build_only_locale=zh
+    ↓
+mkdocs build → 生成 site_pdf_zh/print_page/ 纯中文打印页
+    ↓
+Playwright 无头浏览器打开打印页，调用 page.pdf()
+    ↓
+pikepdf 归一化
+    ↓
+输出 Printer_Maintenance_Manual_ZH.pdf
 ```
 
 ### 8.2 发布方式
 
-- PDF 生成后开 PR，人工合并后存入仓库根目录
-- 网站导航栏有 "Download PDF" 链接，指向仓库中的 PDF 文件
-- 每次 main 变更都会重新生成 PDF，保持最新
+- PDF 生成后与仓库现有文件对比：无变化跳过（可复现构建），有变化则开 PR，人工合并后存入仓库根目录
+- 网站导航栏有 **Download PDF (EN)** 和 **Download PDF (ZH)** 两个链接，分别指向两个 PDF 文件
+- 每次 main 变更（内容实际变化）都会重新生成 PDF，保持最新
+- 正式版本发布通过 `release.yml` 生成 GitHub Release 附件
 
 ---
 
@@ -253,9 +289,9 @@ Playwright 无头浏览器打开页面，调用 page.pdf()
        ↓
 5. 合并到 main
        ↓
-6. 三个工作流同时触发：
-   ├─ deploy.yml → 部署网站到 GitHub Pages
-   ├─ deploy.yml → 生成 PDF，开 PR
+6. 合并到 main 后自动触发：
+   ├─ deploy.yml → build-site → deploy-site 部署网站到 GitHub Pages
+   ├─ deploy.yml → build-pdf 生成双语 PDF（内容变了才开 PDF 更新 PR）
    └─ auto-translate.yml → 翻译 faq.zh.md，开 PR
        ↓
 7. 人工审核 PDF PR 和翻译 PR，合并
@@ -272,12 +308,14 @@ Playwright 无头浏览器打开页面，调用 page.pdf()
 | `mkdocs.yml` | MkDocs 配置（主题、i18n、插件、导航） |
 | `docs/*.md` | 英文文档源文件 |
 | `docs/*.zh.md` | 中文翻译文件 |
-| `export_pdf.py` | PDF 导出脚本（Playwright） |
-| `.github/workflows/deploy.yml` | 部署站点 + 构建 PDF |
+| `export_pdf.py` | PDF 导出脚本（Playwright + pikepdf 可复现构建；参数 en/zh） |
+| `.github/workflows/deploy.yml` | 三 job：build-site / deploy-site / build-pdf |
 | `.github/workflows/auto-translate.yml` | 增量自动翻译 |
 | `.github/workflows/ai-style-check.yml` | AI 风格检查（PR 触发） |
 | `.github/workflows/ai-style-fix.yml` | AI 自动修复（手动触发） |
+| `.github/workflows/release.yml` | 正式版本发布（tag 触发，附带双语 PDF） |
 | `.github/scripts/ai_style_check.py` | AI 风格检查脚本 |
 | `.github/scripts/ai_style_fix.py` | AI 自动修复脚本 |
 | `.github/scripts/auto_translate.py` | 自动翻译脚本 |
-| `Printer_Maintenance_Manual.pdf` | 生成的 PDF（CI 自动更新） |
+| `Printer_Maintenance_Manual_EN.pdf` | 生成的英文 PDF（CI 自动更新） |
+| `Printer_Maintenance_Manual_ZH.pdf` | 生成的中文 PDF（CI 自动更新） |
