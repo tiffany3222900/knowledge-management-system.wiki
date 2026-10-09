@@ -68,7 +68,9 @@
 |-----|------|------|
 | build-site | `mkdocs build` → 上传 `site` artifact | 站点构建产物（供部署复用） |
 | deploy-site | 下载 `site` artifact → 部署到 GitHub Pages | 在线网站更新 |
-| build-pdf | `export_pdf.py en` + `export_pdf.py zh` → 上传 PDF artifact | 双语 PDF 更新 PR |
+| build-pdf | **先过 EN-ZH 同步门禁** → `export_pdf.py en` + `export_pdf.py zh` → 上传 PDF artifact | 双语 PDF 更新 PR |
+
+**EN-ZH 同步门禁**：build-pdf 在构建前检查每个 `docs/*.md` 是否都有对应的 `*.zh.md`，且英文文件的最后提交时间**不早于**其中文翻译（即中文已包含英文最新变更、翻译 PR 已合并）。只要有任一英文文件比中文新、或缺中文翻译，整个 PDF build 直接跳过（exit 0）。只有中英文内容同步后，才一起构建 EN+ZH 双语 PDF——保证 PDF 与网站上实际发布的中英文内容一致。Checkout 使用 `fetch-depth: 0`（全历史）以可靠比较提交时间。
 
 **PDF 更新方式**：build-pdf 生成两个 PDF 后，与仓库中现有 PDF 对比；若无变化（可复现构建保证字节一致）则跳过，有变化则创建 `auto/pdf-update-时间戳` 分支，通过 `gh pr create` 开 PR，人工审核后合并。不直接 push 到 main。
 
