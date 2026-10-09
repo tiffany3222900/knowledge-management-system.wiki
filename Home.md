@@ -46,7 +46,7 @@
 | 文档格式 | Markdown | 轻量标记，开发者友好 |
 | 站点生成 | MkDocs + Material 主题 | 静态站点，支持 i18n、搜索、暗色模式 |
 | 多语言 | mkdocs-static-i18n | suffix 模式（`index.zh.md`） |
-| CI/CD | GitHub Actions | 5 个工作流并行协作 |
+| CI/CD | GitHub Actions | 5 个工作流并行协作；全部 actions 已升级至 Node 24 运行时（checkout@v5、setup-python@v6、upload-artifact@v6、download-artifact@v7、configure-pages@v6、upload-pages-artifact@v5、deploy-pages@v5、action-gh-release@v3），消除 Node 20 弃用警告 |
 | AI 模型 | 智谱 GLM-4-Flash | 免费额度，用于风格检查和翻译 |
 | PDF 生成 | Playwright + mkdocs-print-site | 无头浏览器渲染打印页 |
 | PDF 归一化 | pikepdf | 固定时间戳 + 确定性文件 ID，实现可复现构建 |
@@ -100,7 +100,7 @@
 
 **核心逻辑**：
 
-1. 获取 PR 中变更的 `.md` 文件
+1. 获取 PR 中变更的 `.md` 文件（**自动跳过 `*.zh.md` 中文文件**——中文由人工审核，AI 不干预）
 2. 逐个发送给智谱 GLM，按预设 Style Guide 评审
 3. 生成评审报告（评分、优点、问题列表、修改建议）
 4. 将报告作为 comment 贴到 PR 上
@@ -120,7 +120,7 @@
 
 **核心逻辑**：
 
-1. 读取所有 `docs/*.md` 文件
+1. 读取所有 `docs/*.md` 文件（**自动跳过 `*.zh.md` 中文文件**，修复过中文被 AI 污染的 bug）
 2. 逐个调用 AI 按 Style Guide 自动修正
 3. 创建 `ai-style-fix/时间戳` 分支
 4. 通过 PyGithub 开 PR，标题 `[AI] Style Fix (时间戳)`
@@ -130,15 +130,18 @@
 
 ### 4.5 发行工作流 (`release.yml`)
 
-**触发条件**：手动触发（workflow_dispatch）或打 tag（`v*`）
+**触发条件**：手动触发（workflow_dispatch，需填 tag 名）或 push tag（`v*`）
 
 **核心逻辑**：
 
-1. 构建站点并导出双语 PDF（`export_pdf.py en` + `zh`，同样经过 pikepdf 归一化）
-2. 通过 `softprops/action-gh-release` 上传 `Printer_Maintenance_Manual_EN.pdf` + `Printer_Maintenance_Manual_ZH.pdf`
-3. 生成 GitHub Release，附带双语 PDF 下载
+1. **手动触发时自动创建并推送 tag**（若 tag 已存在则复用；tag push 触发则跳过此步）
+2. 构建站点并导出双语 PDF（`export_pdf.py en` + `zh`，同样经过 pikepdf 归一化）
+3. 通过 `softprops/action-gh-release` 上传 `Printer_Maintenance_Manual_EN.pdf` + `Printer_Maintenance_Manual_ZH.pdf`
+4. 生成 GitHub Release，附带双语 PDF 下载与自动 changelog
 
 用于正式版本发布，与日常文档站点更新分离。
+
+**已验证**：`v1.0.0`、`v1.0.1` 已成功发布，Release 页面附 EN/ZH 两个 PDF，author 为 github-actions[bot]。
 
 ---
 
