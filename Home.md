@@ -46,7 +46,8 @@
 | 文档格式 | Markdown | 轻量标记，开发者友好 |
 | 站点生成 | MkDocs + Material 主题 | 静态站点，支持 i18n、搜索、暗色模式 |
 | 多语言 | mkdocs-static-i18n | suffix 模式（`index.zh.md`） |
-| CI/CD | GitHub Actions | 5 个工作流并行协作；全部 actions 已升级至 Node 24 运行时（checkout@v5、setup-python@v6、upload-artifact@v6、download-artifact@v7、configure-pages@v6、upload-pages-artifact@v5、deploy-pages@v5、action-gh-release@v3），消除 Node 20 弃用警告 |
+| CI/CD | GitHub Actions | 6 个工作流并行协作；全部 actions 已升级至 Node 24 运行时（checkout@v5、setup-python@v6、upload-artifact@v6、download-artifact@v7、configure-pages@v6、upload-pages-artifact@v5、deploy-pages@v5、action-gh-release@v3），消除 Node 20 弃用警告 |
+| 依赖管理 | requirements.txt | 核心构建与 PDF 依赖锁版本；支持 pip 缓存加速 CI |
 | AI 模型 | 智谱 GLM-4-Flash | 免费额度，用于风格检查和翻译 |
 | PDF 生成 | Playwright + mkdocs-print-site | 无头浏览器渲染打印页 |
 | PDF 归一化 | pikepdf | 固定时间戳 + 确定性文件 ID，实现可复现构建 |
@@ -56,7 +57,7 @@
 
 ## 四、CI/CD 工作流详解
 
-系统共有 **5 个工作流**，各司其职：
+系统共有 **6 个工作流**，各司其职：
 
 ### 4.1 部署工作流 (`deploy.yml`)
 
@@ -144,6 +145,18 @@
 用于正式版本发布，与日常文档站点更新分离。
 
 **已验证**：`v1.0.0`、`v1.0.1` 已成功发布，Release 页面附 EN/ZH 两个 PDF，author 为 github-actions[bot]。
+
+### 4.6 PR 构建严格检查工作流 (`pr-check.yml`)
+
+**触发条件**：Pull Request 创建或更新（变更 `docs/**`、`mkdocs.yml`、`requirements.txt` 或工作流自身）
+
+**核心逻辑**：
+
+1. 检出分支并安装锁定版本的构建依赖（`pip install -r requirements.txt`，启用 pip 缓存）
+2. 运行 `mkdocs build --strict` 自动化严格门禁校验
+3. 在 PR 合并前拦截死链（404 links）、未定义的跨页面引用、Markdown 语法错误与 YAML 配置异常
+
+**作用**：防止破坏性文档改动合入 `main`，确保主分支始终保持可构建与可发布状态。
 
 ---
 
@@ -288,9 +301,11 @@ pikepdf 归一化
        ↓
 2. push 到 feature 分支，开 PR
        ↓
-3. AI 风格检查自动运行，贴评审报告到 PR
+3. 自动化 PR 门禁并行运行：
+   ├─ pr-check.yml: mkdocs build --strict 校验死链与语法（严格阻塞）
+   └─ ai-style-check.yml: AI 风格评审并在 PR 贴建议（advisory 参考）
        ↓
-4. 开发者根据 AI 建议修改，同事 review
+4. 开发者根据反馈修改，同事 review 通过
        ↓
 5. 合并到 main
        ↓
@@ -313,7 +328,10 @@ pikepdf 归一化
 | `mkdocs.yml` | MkDocs 配置（主题、i18n、插件、导航） |
 | `docs/*.md` | 英文文档源文件 |
 | `docs/*.zh.md` | 中文翻译文件 |
+| `requirements.txt` | 核心文档构建与 PDF 导出依赖锁版本 |
+| `requirements-ci.txt` | CI 自动化脚本（AI 评审、翻译）依赖锁版本 |
 | `export_pdf.py` | PDF 导出脚本（Playwright + pikepdf 可复现构建；参数 en/zh） |
+| `.github/workflows/pr-check.yml` | PR 严格构建门禁（`mkdocs build --strict`） |
 | `.github/workflows/deploy.yml` | 三 job：build-site / deploy-site / build-pdf |
 | `.github/workflows/auto-translate.yml` | 增量自动翻译 |
 | `.github/workflows/ai-style-check.yml` | AI 风格检查（PR 触发） |
