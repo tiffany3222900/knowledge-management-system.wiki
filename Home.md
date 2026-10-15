@@ -46,7 +46,7 @@
 | 文档格式 | Markdown | 轻量标记，开发者友好 |
 | 站点生成 | MkDocs + Material 主题 | 静态站点，支持 i18n、搜索、暗色模式 |
 | 多语言 | mkdocs-static-i18n | suffix 模式（`index.zh.md`） |
-| CI/CD | GitHub Actions | 6 个工作流并行协作；全部 actions 已升级至 Node 24 运行时（checkout@v5、setup-python@v6、upload-artifact@v6、download-artifact@v7、configure-pages@v6、upload-pages-artifact@v5、deploy-pages@v5、action-gh-release@v3），消除 Node 20 弃用警告 |
+| CI/CD | GitHub Actions | 7 个工作流并行协作；全部 actions 已升级至 Node 24 运行时（checkout@v5、setup-python@v6、upload-artifact@v6、download-artifact@v7、configure-pages@v6、upload-pages-artifact@v5、deploy-pages@v5、action-gh-release@v3），消除 Node 20 弃用警告 |
 | 依赖管理 | requirements.txt | 核心构建与 PDF 依赖锁版本；支持 pip 缓存加速 CI |
 | AI 模型 | 智谱 GLM-4-Flash | 免费额度，用于风格检查和翻译 |
 | PDF 生成 | Playwright + mkdocs-print-site | 无头浏览器渲染打印页 |
@@ -57,7 +57,7 @@
 
 ## 四、CI/CD 工作流详解
 
-系统共有 **6 个工作流**，各司其职：
+系统共有 **7 个工作流**，各司其职：
 
 ### 4.1 部署工作流 (`deploy.yml`)
 
@@ -157,6 +157,28 @@
 3. 在 PR 合并前拦截死链（404 links）、未定义的跨页面引用、Markdown 语法错误与 YAML 配置异常
 
 **作用**：防止破坏性文档改动合入 `main`，确保主分支始终保持可构建与可发布状态。
+
+---
+
+### 4.7 确定性文档门禁 (`lint.yml`)
+
+**触发条件**：Pull Request 创建或更新（变更 `docs/**`、`*.md`、`.vale.ini`、`.lycheeignore`），或手动触发
+
+**核心逻辑**（两个 job，均为 **advisory 不阻塞**模式）：
+
+1. **Vale Style Check**（`vale-cli/vale-action@v3.0.0`，Node 24）：
+   - 使用 **Microsoft 官方规则集**（`.vale.ini` 中 `Packages = Microsoft`，运行时自动同步）
+   - 对变更文件做确定性写作风格检查，通过 PR annotations 标注问题
+   - `fail_on_error: false` → 只建议不阻塞合并
+   - `*.zh.md` 通过 `.vale.ini` 的 `[*.zh.md]` 段跳过（中文由人工审校）
+2. **Lychee Link Check**（`lycheeverse/lychee-action@v1`）：
+   - 扫描 `docs/**/*.md` 与 `README.md` 中的外链/内链，报告断链到 PR 评论
+   - `fail: false` → 只报告不阻塞
+   - `.lycheeignore` 排除 Material 主题生成的 GitHub raw/edit 链接
+
+**与 AI 门禁的分工**：AI 做语义/风格审阅（主观判断），Vale/Lychee 做确定性规则检查（客观可复现）——两者互补，都是"提建议 → 人工审核 → 合并"模式。
+
+**已知边界**：Vale 严格解析 frontmatter；文档首行多余的 `---` 会触发 E201 前置错误（已通过 PR #45 清理历史污染）。
 
 ---
 
@@ -337,6 +359,9 @@ pikepdf 归一化
 | `.github/workflows/ai-style-check.yml` | AI 风格检查（PR 触发） |
 | `.github/workflows/ai-style-fix.yml` | AI 自动修复（手动触发） |
 | `.github/workflows/release.yml` | 正式版本发布（tag 触发，附带双语 PDF） |
+| `.github/workflows/lint.yml` | 确定性文档门禁（Vale 风格 + Lychee 断链，advisory） |
+| `.vale.ini` | Vale 配置（Microsoft 规则集；`*.zh.md` 跳过） |
+| `.lycheeignore` | Lychee 排除规则（Material 主题 github raw/edit 链接） |
 | `.github/scripts/ai_style_check.py` | AI 风格检查脚本 |
 | `.github/scripts/ai_style_fix.py` | AI 自动修复脚本 |
 | `.github/scripts/auto_translate.py` | 自动翻译脚本 |
