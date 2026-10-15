@@ -13,29 +13,41 @@
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                     创作层 (Developer)                        │
-│  Oxygen / VS Code  →  Git commit →  Pull Request             │
+│  VS Code / 编辑器 → git commit → push 分支 → 开 PR → Review  │
 └──────────────────────────┬──────────────────────────────────┘
                            │ push / merge
 ┌──────────────────────────▼──────────────────────────────────┐
-│                   CI/CD 层 (GitHub Actions)                  │
+│                CI/CD 层 (GitHub Actions · 7 个工作流)         │
 │                                                              │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐   │
-│  │ AI 风格检查   │  │  自动翻译     │  │  部署 + PDF 构建  │   │
-│  │ (PR 触发)    │  │ (push 触发)   │  │  (push 触发)     │   │
-│  └──────┬───────┘  └──────┬───────┘  └────────┬─────────┘   │
-│         │                 │                    │             │
-│         ▼                 ▼                    ▼             │
-│   贴评审报告到 PR     开 PR (翻译结果)    部署到 GitHub Pages │
-│   (advisory)        (人工审核合并)        开 PR (PDF 更新)   │
+│  PR 阶段 · 自动门禁              PR 阶段 · 按需               │
+│  ┌─────────────────┐  ┌────────────────┐ ┌───────────────┐  │
+│  │ pr-check.yml    │  │ lint.yml       │ │ ai-style-     │  │
+│  │ mkdocs --strict │  │ Vale + Lychee  │ │ check.yml     │  │
+│  │ 语法/内链硬校验 │  │ 确定性规则检查  │ │ AI 语义审阅   │  │
+│  │ (阻塞)          │  │ (advisory)     │ │ (手动, advisory)│ │
+│  └────────┬────────┘  └───────┬────────┘ └───────────────┘  │
+│           │                   │                              │
+│  merge 到 main 后（自动）      手动                           │
+│  ┌─────────────────┐  ┌────────────────┐ ┌───────────────┐  │
+│  │ deploy.yml      │  │ auto-          │ │ release.yml   │  │
+│  │ 部署站点 +      │  │ translate.yml  │ │ 正式发版      │  │
+│  │ PDF构建(EN-ZH   │  │ 增量翻译→开 PR │ │ 打 tag + 双   │  │
+│  │ 同步门禁)       │  │ (人工审核合并)  │ │ 语 PDF 附件   │  │
+│  └────────┬────────┘  └───────┬────────┘ └───────────────┘  │
+│           ▼                   ▼                              │
+│    GitHub Pages 更新    翻译 PR → 人工审核 → 合并             │
+│   PDF 变化 → 开 PR → 人工审核 → 合并                        │
 └──────────────────────────┬──────────────────────────────────┘
                            │
 ┌──────────────────────────▼──────────────────────────────────┐
 │                     发布层 (GitHub Pages)                     │
 │  静态站点: https://tiffany3222900.github.io/knowledge...    │
-│  PDF 下载: 仓库根目录 Printer_Maintenance_Manual_EN.pdf / _ZH.pdf  │
+│  PDF 下载: 仓库根目录 EN/ZH + GitHub Release 附件            │
 │  中英文一键切换 / 暗色模式 / 站内搜索 / 代码复制              │
 └─────────────────────────────────────────────────────────────┘
 ```
+
+> 另有 `ai-style-fix.yml`（手动触发，AI 自动修英文文档并开 PR），不参与日常 PR 门禁。全部自动产物（PDF、翻译、修复）均以开 PR 方式提交，main 受保护、人工审核后合并。
 
 ---
 
@@ -241,7 +253,8 @@ main (受保护，始终可部署)
 
 - 一个需求一个分支，命名 `feature/`、`fix/`、`docs/`
 - 分支生命周期 1-3 天，合并后删除
-- PR 必须通过 AI 风格检查（advisory，不阻塞）
+- PR 自动门禁：`pr-check.yml`（严格构建，阻塞）+ `lint.yml`（Vale/Lychee，advisory）
+- 需要整体质量复核时，手动触发 `ai-style-check.yml`（advisory，不阻塞）
 - 至少 1 人 review 后合并
 - 合并后自动触发部署 + 翻译 + PDF
 
@@ -327,7 +340,8 @@ pikepdf 归一化
        ↓
 3. 自动化 PR 门禁并行运行：
    ├─ pr-check.yml: mkdocs build --strict 校验死链与语法（严格阻塞）
-   └─ ai-style-check.yml: AI 风格评审并在 PR 贴建议（advisory 参考）
+   ├─ lint.yml: Vale 风格标注 + Lychee 断链报告（advisory）
+   └─ ai-style-check.yml: 按需手动触发 AI 语义审阅（advisory）
        ↓
 4. 开发者根据反馈修改，同事 review 通过
        ↓
@@ -335,7 +349,7 @@ pikepdf 归一化
        ↓
 6. 合并到 main 后自动触发：
    ├─ deploy.yml → build-site → deploy-site 部署网站到 GitHub Pages
-   ├─ deploy.yml → build-pdf 生成双语 PDF（内容变了才开 PDF 更新 PR）
+   ├─ deploy.yml → build-pdf 生成双语 PDF（EN-ZH 同步门禁，内容变了才开 PDF 更新 PR）
    └─ auto-translate.yml → 翻译 faq.zh.md，开 PR
        ↓
 7. 人工审核 PDF PR 和翻译 PR，合并
@@ -355,17 +369,18 @@ pikepdf 归一化
 | `requirements.txt` | 核心文档构建与 PDF 导出依赖锁版本 |
 | `requirements-ci.txt` | CI 自动化脚本（AI 评审、翻译）依赖锁版本 |
 | `export_pdf.py` | PDF 导出脚本（Playwright + pikepdf 可复现构建；参数 en/zh） |
-| `.github/workflows/pr-check.yml` | PR 严格构建门禁（`mkdocs build --strict`） |
-| `.github/workflows/deploy.yml` | 三 job：build-site / deploy-site / build-pdf |
-| `.github/workflows/auto-translate.yml` | 增量自动翻译 |
-| `.github/workflows/ai-style-check.yml` | AI 风格检查（PR 触发） |
-| `.github/workflows/ai-style-fix.yml` | AI 自动修复（手动触发） |
-| `.github/workflows/release.yml` | 正式版本发布（tag 触发，附带双语 PDF） |
-| `.github/workflows/lint.yml` | 确定性文档门禁（Vale 风格 + Lychee 断链，advisory） |
 | `.vale.ini` | Vale 配置（Microsoft 规则集；`*.zh.md` 跳过） |
 | `.lycheeignore` | Lychee 排除规则（Material 主题 github raw/edit 链接） |
+| `.github/workflows/pr-check.yml` | PR 严格构建门禁（`mkdocs build --strict`，阻塞） |
+| `.github/workflows/lint.yml` | PR 确定性门禁：Vale 风格 + Lychee 断链（advisory） |
+| `.github/workflows/deploy.yml` | push main 后：build-site / deploy-site / build-pdf（EN-ZH 同步门禁） |
+| `.github/workflows/auto-translate.yml` | push main 后：增量翻译英文 → 开翻译 PR |
+| `.github/workflows/ai-style-check.yml` | AI 语义审阅（**手动触发**，advisory，按需跑） |
+| `.github/workflows/ai-style-fix.yml` | AI 自动修复英文文档（手动触发，开 PR） |
+| `.github/workflows/release.yml` | 正式版本发布（手动打 tag 或 push tag `v*`，附带双语 PDF） |
 | `.github/scripts/ai_style_check.py` | AI 风格检查脚本 |
 | `.github/scripts/ai_style_fix.py` | AI 自动修复脚本 |
 | `.github/scripts/auto_translate.py` | 自动翻译脚本 |
 | `Printer_Maintenance_Manual_EN.pdf` | 生成的英文 PDF（CI 自动更新） |
 | `Printer_Maintenance_Manual_ZH.pdf` | 生成的中文 PDF（CI 自动更新） |
+| `serve.bat` / `build.bat` / `build-pdf.bat` | 本地便利脚本（预览 / 构建 / 导出 PDF） |
